@@ -1,0 +1,77 @@
+<!doctype html><html lang=ru><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=robots content="noindex,nofollow"><title>Погашение долгов</title><style>
+:root{--bg:#F5F2EA;--s:#fff;--line:#DDD3B8;--ink:#211F1A;--mu:#6E6A5C;--ac:#9C6B1F;--good:#3F7A55;--gs:#E3EEE3}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#15161B;--s:#1C1E24;--line:#34363F;--ink:#ECE9E0;--mu:#9C9E9A;--ac:#D8A94E;--good:#71BE8C;--gs:#213228}}
+:root[data-theme=dark]{--bg:#15161B;--s:#1C1E24;--line:#34363F;--ink:#ECE9E0;--mu:#9C9E9A;--ac:#D8A94E;--good:#71BE8C;--gs:#213228}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,'Segoe UI',sans-serif}
+.w{max-width:960px;margin:0 auto;padding:20px 16px 48px}h1{font-size:24px;margin:0 0 6px}p.s{color:var(--mu);margin:0 0 18px}
+.p{background:var(--s);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+input[type=range]{width:100%}.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.tile{background:var(--s);border:1px solid var(--line);border-radius:12px;padding:14px}.tile span{color:var(--mu);font-size:13px;display:block}
+.tile b{font-size:22px;display:block}.tile i{color:var(--mu);font-size:12.5px;font-style:normal}.tile.good{background:var(--gs)}.tile.good b{color:var(--good)}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.n{text-align:right;font-variant-numeric:tabular-nums}label{margin-right:14px;display:inline-block}ul{margin:6px 0 0 18px;padding:0;color:var(--mu)}
+</style></head><body><div class=w id=app>
+<h1 id=h1></h1>
+<p class=s>Цифры из твоих скринов. Подвигай свободные деньги и порядок - пересчёт сразу. Это расчёт по графику, не предложение банка: точные суммы досрочного погашения смотри в приложении банка на дату платежа.</p>
+<div class=p id=ctl><b>Сколько в месяц можешь отдавать сверх обязательных платежей</b>
+<input id=extra type=range min=0 max=60000 step=1000 value=10000> <span id=extraV class=n></span>
+<div style="margin-top:10px"><label><input type=radio name=ord value=лавина checked> сначала самый дорогой (лавина)</label>
+<label><input type=radio name=ord value=ком> сначала самый маленький (снежный ком)</label></div>
+<div style="margin-top:8px" id=exs></div></div>
+<div class=tiles id=tiles></div>
+<div class="p tw" style="margin-top:16px"><table><thead><tr><th>Кредит</th><th class=n>Остаток</th><th class=n>Ставка</th><th class=n>Платёж</th><th class=n>Закроется</th><th class=n>Процентов, ₽</th></tr></thead><tbody id=rows></tbody></table></div>
+<div class=p id=free></div><div class=p id=need></div>
+</div><script>
+let D=null;
+async function fromHash(){const h=location.hash;if(!h.startsWith('#z='))return null;
+  const b=h.slice(3).replace(/-/g,'+').replace(/_/g,'/');const pad=(4-b.length%4)%4;
+  const bin=Uint8Array.from(atob(b+'='.repeat(pad)),c=>c.charCodeAt(0));
+  const s=new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'));return JSON.parse(await new Response(s).text());}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=n=>Math.round(n).toLocaleString('ru-RU');
+const yrs=m=>m==null?'-':(m<12?m+' мес.':(m/12).toFixed(1).replace('.',',')+' г.');
+const sched=()=>D.долги.filter(d=>!d.льготный&&+d.платёж>0);
+function sim(debts,extra,order,excl){
+  const L=debts.map(d=>({...d,b:+d.остаток,r:d.ставка/1200,p:+d.платёж,pr:0,end:null}));
+  let m=0;
+  while(L.some(d=>d.b>0.01)&&m<600){m++;let pool=extra;
+    for(const d of L){if(d.b<=0.01)continue;const i=d.b*d.r;const pay=Math.min(d.p,d.b+i);d.b+=i-pay;d.pr+=i;if(d.b<=0.01)d.end=m;}
+    for(const d of L){if(d.end!=null&&d.end<m)pool+=d.p;}
+    const live=L.filter(d=>d.b>0.01&&d.досрочно!==false&&!excl.has(d.имя));
+    live.sort(order==='лавина'?(a,b)=>b.r-a.r:(a,b)=>a.b-b.b);
+    for(const d of live){const a=Math.min(pool,d.b);d.b-=a;pool-=a;if(d.b<=0.01&&d.end==null)d.end=m;}
+  }
+  return {m,pr:L.reduce((s,d)=>s+d.pr,0),L};
+}
+const last=r=>Math.max(0,...r.L.filter(d=>d.досрочно!==false).map(d=>d.end||0));
+function draw(){
+  const extra=+document.getElementById('extra').value;
+  document.getElementById('extraV').textContent=fmt(extra)+' ₽';
+  const order=document.querySelector('input[name=ord]:checked').value;
+  const excl=new Set([...document.querySelectorAll('.ex:checked')].map(x=>x.value));
+  const base=sim(sched(),0,order,excl), cur=sim(sched(),extra,order,excl);
+  document.getElementById('tiles').innerHTML=
+   `<div class=tile><span>Процентов уйдёт</span><b>${fmt(cur.pr)} ₽</b><i>без доплат ${fmt(base.pr)} ₽</i></div>`+
+   `<div class="tile good"><span>Экономия</span><b>${fmt(base.pr-cur.pr)} ₽</b><i>за счёт доплат</i></div>`+
+   `<div class=tile><span>Дорогие кредиты закрыты через</span><b>${yrs(last(cur))}</b><i>без доплат ${yrs(last(base))}</i></div>`;
+  document.getElementById('rows').innerHTML=cur.L.map((d,k)=>{const b=base.L[k];
+    return `<tr><td>${esc(d.имя)}</td><td class=n>${fmt(d.остаток)}</td><td class=n>${String(d.ставка).replace('.',',')}%</td><td class=n>${fmt(d.платёж)}</td><td class=n>${yrs(b.end)} → <b>${yrs(d.end)}</b></td><td class=n>${fmt(b.pr)} → <b>${fmt(d.pr)}</b></td></tr>`}).join('');
+}
+async function init(){
+  try{const z=await fromHash();if(z)D=z;}catch(e){}
+  if(!D){document.getElementById('app').innerHTML='<p>Ссылка без данных: попроси прислать её заново.</p>';return;}
+  document.getElementById('h1').textContent=D.заголовок||'Как быстрее и дешевле закрыть долги';
+  const ex=document.getElementById('extra');ex.max=D.макс_доплата||60000;ex.value=D.доплата??10000;
+  document.getElementById('exs').innerHTML=sched().map(d=>`<label><input type=checkbox class=ex value="${esc(d.имя)}"${d.досрочно===false?' checked':''}> не гасить досрочно: ${esc(d.имя)}</label>`).join('');
+  const lg=D.долги.filter(d=>d.льготный||!(+d.платёж>0));
+  const fr=document.getElementById('free');
+  fr.innerHTML=lg.length?'<b>Без процентов, пока соблюдаешь условия - досрочно раньше дорогих кредитов не гасить</b><ul>'+lg.map(d=>`<li>${esc(d.имя)}: ${fmt(d.остаток)} ₽${d.пояснение?' - '+esc(d.пояснение):''}</li>`).join('')+'</ul>':'';
+  fr.style.display=lg.length?'':'none';
+  const nh=D.не_хватает||[],ne=document.getElementById('need');
+  ne.innerHTML=nh.length?'<b>Чего не хватает для точного расчёта</b><ul>'+nh.map(x=>`<li>${esc(x)}</li>`).join('')+'</ul>':'';
+  ne.style.display=nh.length?'':'none';
+  document.getElementById('ctl').addEventListener('input',draw);draw();
+}
+init();
+</script></body></html>
